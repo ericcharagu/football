@@ -1,0 +1,102 @@
+version: "3.8"
+services:
+  llm_service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: llm_server
+    depends_on:
+      ollama:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    volumes:
+      - ./:/app:Z
+      - ./logs:/app/logs:Z,rw
+
+    restart: unless-stopped
+    env_file:
+      - .env
+    secrets:
+      - postgres_secrets
+      - request_secrets
+    networks:
+      - football_network
+    ports:
+      - "8000:8000"
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama_server
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: always
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:11434/api/version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    entrypoint: >
+      sh -c "
+        ollama serve &
+        sleep 5 &&
+        ollama pull qwen3:0.6b &&
+        tail -f /dev/null
+      "
+    networks:
+      - football_network
+  postgres:
+    image: docker.io/library/postgres:17.5-alpine
+    container_name: db_server
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=football
+      - POSTGRES_USER=postgres
+      - POSTGRES_HOST=postgres
+    secrets:
+      - postgres_secrets
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d football"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - football_network
+
+  valkey:
+    image: valkey/valkey:8.1-alpine
+    container_name: cache_server
+    ports:
+      - "6379:6379"
+    volumes:
+      - cache_data:/data
+    networks:
+      - football_network
+networks:
+  football_network:
+    driver: bridge
+
+volumes:
+  ollama_data:
+  postgres_data:
+  cache_data:
+
+secrets:
+  postgres_secrets:
+    file: ./secrets/postgres_secrets.txt
+  whatsapp_secrets:
+    file: ./secrets/whatsapp_secrets.txt
+  request_secrets:
+    file: ./secrets/request_secrets.txt
+  camera_secrets:
+    file: ./secrets/camera_login_secrets.txt
